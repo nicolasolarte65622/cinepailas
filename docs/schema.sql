@@ -1,6 +1,6 @@
 -- =====================================================
 -- Cinepailas - Esquema SQL (PostgreSQL + pgvector)
--- Entrega 1 (versión corregida según la revisión del profesor)
+-- Entrega final (versión corregida de la Entrega 1)
 -- Se ejecuta sobre una base de datos vacía (Neon)
 -- =====================================================
 
