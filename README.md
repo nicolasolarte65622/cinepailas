@@ -18,10 +18,21 @@ Proyecto de Bases de Datos Relacionales: Nicolás Olarte, Santiago Betancur y Es
 | 🎬 **Cartelera** | Afiches con filtros de género, clasificación, idioma, fecha de estreno y día de función. | RF-01 |
 | 🎞️ **Detalle de película** | Sinopsis, ficha, reparto, funciones con su ocupación, reseñas (y formulario para escribir una nueva) y la crítica extensa. | RF-07 |
 | 🎟️ **Comprar boleta** | Mapa de asientos (libres y ocupados) y registro de la venta en `boleta`. | RF-07 |
-| 🖼️ **Buscar por afiche** | Describe un afiche con palabras y CLIP lo encuentra mirando las imágenes. | RF-03 |
+| 🖼️ **Buscar por afiche** | Tres búsquedas con CLIP en pestañas: **texto → imagen** (describes el afiche), **imagen → imagen** (subes una imagen y salen los afiches parecidos) e **imagen → texto** (subes una imagen y salen las sinopsis más cercanas). | RF-03 |
 | 📊 **Experimento** | Métricas RAGAS por estrategia de chunking (tabla y gráfica), resultados por tipo de pregunta y las 30 preguntas con su ground_truth. | RF-06 |
 
 Al final de cada página hay un botón **"🔍 Ver consultas SQL de esta página"** con el SQL que se ejecutó, con los valores ya puestos.
+
+### Las 4 búsquedas multimodales
+
+| Búsqueda | Dónde | Cómo funciona | Qué se guarda |
+|---|---|---|---|
+| **Texto → texto** | 🤖 Asistente IA (`rag.responder`) | La pregunta se convierte en vector MiniLM (384) y se busca con `<=>` en `embeddings_texto`, junto con los filtros SQL (búsqueda híbrida). El LLM responde con esos chunks. | `consulta` tipo `rag`, `vector_texto`, los chunks en `resultado` |
+| **Texto → imagen** | 🖼️ Buscar por afiche, pestaña 1 (`rag.buscar_afiches`) | La frase pasa por el lector de texto multilingüe de CLIP (512) y se busca con `<=>` en `embeddings_imagen`. | `consulta` tipo `vectorial`, `vector_clip` de la frase, los afiches en `resultado` |
+| **Imagen → imagen** | 🖼️ Buscar por afiche, pestaña 2 (`rag.buscar_afiches_por_imagen`) | La imagen subida pasa por `clip-ViT-B-32` (el mismo modelo con el que se guardaron los afiches) y se busca con `<=>` en `embeddings_imagen`. | `consulta` tipo `vectorial`, `vector_clip` de la imagen, los afiches en `resultado` |
+| **Imagen → texto** | 🖼️ Buscar por afiche, pestaña 3 (`rag.buscar_textos_por_imagen`) | La imagen se compara con los chunks de las sinopsis (estrategia sentence-aware, con el título delante) leídos por el lector de texto de CLIP. Se muestra la mejor sinopsis de cada película. | `consulta` tipo `vectorial` con estrategia `sentence-aware`, `vector_clip` de la imagen, los chunks en `resultado` (`id_embedding`) |
+
+En las pestañas de imagen se puede subir un archivo o escoger un afiche del catálogo. Si se escoge uno del catálogo, en imagen → imagen el primer resultado es él mismo (similitud ≈ 1), lo que sirve para comprobar que funciona.
 
 Cada pregunta al asistente queda guardada en `pregunta`, `consulta` (con su estrategia y su k), `query_embeddings` (el vector de la pregunta) y `resultado` (cada chunk recuperado, con su posición y su similitud).
 
@@ -127,7 +138,7 @@ Get-Content data\log_fase6.txt -Wait -Tail 20     # para ver cómo va (Ctrl+C so
 ```
 app.py              menú de páginas y SQL visible al pie de cada página
 db.py               conexión a Neon y todas las consultas SQL de las páginas
-rag.py              búsqueda híbrida, RF-08, rankings SQL, LLM y guardado de cada consulta
+rag.py              búsqueda híbrida, RF-08, rankings SQL, LLM, búsquedas con CLIP y guardado de cada consulta
 chunking.py         las 3 estrategias de chunking
 modelos.py          carga de los modelos MiniLM y CLIP
 llm.py              llamada al LLM (Groq) con reintentos
@@ -144,5 +155,6 @@ docs/               schema.sql, documento de la Entrega 1, revisión del profeso
 - **Groq en vez de gpt-4o-mini.** La Entrega 1 decía gpt-4o-mini. Se usó Groq porque es gratis. `llama-3.3-70b-versatile` fue retirado en agosto de 2026, así que se usa `openai/gpt-oss-120b`. El juez de RAGAS es un modelo distinto (`gpt-oss-20b`), por el cupo diario de Groq y para que el modelo no se califique a sí mismo. Las 3 estrategias de una misma pregunta siempre las califica el mismo juez.
 - **En el experimento, los filtros de cada pregunta son fijos** (en el JSON) y no incluyen el RF-08. Las funciones cambian cada día, y el ground_truth no puede depender de la fecha en que se corre el experimento. El RF-08 se demuestra en vivo en el asistente.
 - **Límite de 128 tokens.** El modelo multilingüe lee como máximo 128 tokens. Algunos chunks lo pasan: en fixed-size, por 1 token, porque el tokenizador no es exactamente reversible; en sentence-aware, cuando 3 oraciones de Wikipedia son largas; en semantic, cuando una sola oración es muy larga. En esos casos el modelo ignora lo que sobra. Es parte de lo que mide el experimento.
+- **Imagen → texto sin tabla nueva.** `embeddings_texto` guarda vectores MiniLM de 384 y CLIP usa 512, así que no se pueden mezclar en la misma columna. Para no cambiar el esquema, los vectores CLIP de las sinopsis (unos pocos chunks, ~40 películas) se calculan en memoria la primera vez que se usa la pestaña y se reutilizan. La similitud es el producto punto de vectores normalizados, que es lo mismo que `1 - (a <=> b)`. El resultado sí queda en la base, con el `id_embedding` de cada chunk. Con más películas convendría una columna `VECTOR(512)` aparte.
 - **Paddington 2** tiene una crítica de 529 palabras, porque Wikipedia en español no tiene más texto sobre ella. Las otras 39 tienen entre 800 y 1.500.
 - **Las reseñas** las generó un LLM a partir de la sinopsis, con calificaciones del 1 al 5, así que muchas películas quedan con un promedio parecido.

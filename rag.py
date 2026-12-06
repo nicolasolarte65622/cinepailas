@@ -8,6 +8,9 @@
 #   5) guardar_consulta:  todo queda en pregunta, consulta, query_embeddings y resultado
 #   6) responder:         une todo lo anterior (lo usa el chat y el experimento)
 #   7) buscar_afiches:    búsqueda texto -> imagen con CLIP (RF-03)
+#   7b) buscar_afiches_por_imagen: búsqueda imagen -> imagen con CLIP
+#   7c) buscar_textos_por_imagen:  búsqueda imagen -> texto con CLIP (sinopsis)
+#   (texto -> texto es el RAG de responder/buscar_chunks)
 # =====================================================
 import json
 import re
@@ -16,7 +19,7 @@ from datetime import datetime, timedelta
 
 from db import ahora, conectar, formato_fecha_hora, registrar_sql, texto_sql
 from llm import preguntar_llm
-from modelos import modelo_clip_texto, modelo_texto, vector_a_texto
+from modelos import modelo_clip, modelo_clip_texto, modelo_texto, vector_a_texto
 
 
 DIAS_POR_DEFECTO = 7   # si la pregunta no dice cuándo, se miran las funciones de los próximos 7 días
@@ -654,6 +657,115 @@ def buscar_afiches(descripcion, k=6):
         guardar_consulta(cursor, descripcion, None, "vectorial", None, k, None,
                          vector_clip=vector, imagenes=imagenes)
     return imagenes
+
+
+# =====================================================
+# 7b) Buscar afiches parecidos a una IMAGEN subida (imagen -> imagen)
+# =====================================================
+def vector_de_imagen(imagen):
+    """Convierte una imagen (PIL) en el vector de 512 números de CLIP, normalizado.
+
+    Es el MISMO modelo (clip-ViT-B-32) con el que se guardaron los 40 afiches en
+    embeddings_imagen, así que la imagen subida y los afiches quedan comparables."""
+    return modelo_clip().encode([imagen.convert("RGB")], normalize_embeddings=True)[0]
+
+
+def buscar_afiches_por_imagen(imagen, nombre_archivo="imagen subida", k=6):
+    """Busca en embeddings_imagen los afiches más parecidos a la imagen subida.
+
+    Igual que buscar_afiches, pero el vector sale de los píxeles de una imagen
+    y no de una frase: se compara imagen contra imagen con el operador <=>."""
+    vector = vector_de_imagen(imagen)
+    vector_sql = vector_a_texto(vector)
+    with conectar() as conexion, conexion.cursor() as cursor:
+        cursor.execute("""
+            SELECT i.id_imagen, p.id_pelicula, p.titulo, i.url_imagen,
+                   1 - (ei.vector_embedding <=> %s::vector) AS similitud
+            FROM embeddings_imagen AS ei
+            JOIN imagen   AS i ON i.id_imagen = ei.id_imagen
+            JOIN pelicula AS p ON p.id_pelicula = i.id_pelicula
+            ORDER BY ei.vector_embedding <=> %s::vector
+            LIMIT %s;
+        """, (vector_sql, vector_sql, k))
+        registrar_sql("Búsqueda de afiches parecidos con CLIP (imagen -> imagen)", cursor)
+        columnas = ["id_imagen", "id_pelicula", "titulo", "url_imagen", "similitud"]
+        imagenes = [dict(zip(columnas, fila)) for fila in cursor.fetchall()]
+
+        # Se guarda igual que las demás: consulta 'vectorial' + vector_clip (ahora de la imagen)
+        # + los afiches devueltos en resultado. El texto de la pregunta dice qué se subió.
+        guardar_consulta(cursor, f"[imagen -> imagen] {nombre_archivo}", None, "vectorial", None, k, None,
+                         vector_clip=vector, imagenes=imagenes)
+    return imagenes
+
+
+# =====================================================
+# 7c) Buscar TEXTOS parecidos a una imagen subida (imagen -> texto)
+# =====================================================
+# Idea: CLIP pone imágenes y textos en el mismo espacio de 512 números.
+# Se toman los chunks de las SINOPSIS (estrategia sentence-aware, 3 oraciones),
+# se les antepone el título ("Película Toy Story: ...") y se pasan por el lector
+# de texto de CLIP. Luego se comparan con el vector de la imagen subida.
+#
+# ¿Por qué no se guardan en la base? embeddings_texto tiene vectores de 384 (MiniLM)
+# y no se cambia el esquema; son pocos textos (~40 sinopsis), así que se calculan
+# en memoria la primera vez y se reutilizan (_VECTORES_CLIP_SINOPSIS).
+# El resultado SÍ queda en la base: cada chunk devuelto se guarda en resultado
+# con su id_embedding, como en el RAG.
+ESTRATEGIA_IMAGEN_TEXTO = "sentence-aware"
+_VECTORES_CLIP_SINOPSIS = {}   # id_embedding -> vector CLIP de 512 (caché en memoria)
+
+
+def chunks_de_sinopsis(cursor):
+    """Trae los chunks de las sinopsis (sentence-aware) con el título de su película."""
+    cursor.execute("""
+        SELECT et.id_embedding, p.id_pelicula, p.titulo, i.url_imagen, et.chunk_texto
+        FROM embeddings_texto AS et
+        JOIN documento AS d ON d.id_documento = et.id_documento
+        JOIN pelicula  AS p ON p.id_pelicula = d.id_pelicula
+        LEFT JOIN imagen AS i ON i.id_pelicula = p.id_pelicula
+        WHERE d.tipo = 'sinopsis' AND et.estrategia_chunking = %s
+        ORDER BY et.id_embedding;
+    """, (ESTRATEGIA_IMAGEN_TEXTO,))
+    registrar_sql("Chunks de sinopsis que se comparan con la imagen (imagen -> texto)", cursor)
+    columnas = ["id_embedding", "id_pelicula", "titulo", "url_imagen", "chunk_texto"]
+    return [dict(zip(columnas, fila)) for fila in cursor.fetchall()]
+
+
+def buscar_textos_por_imagen(imagen, nombre_archivo="imagen subida", k=5):
+    """Devuelve las k películas cuya sinopsis está más cerca de la imagen (una por película)."""
+    import numpy as np   # viene con sentence-transformers
+
+    vector = vector_de_imagen(imagen)
+    with conectar() as conexion, conexion.cursor() as cursor:
+        chunks = chunks_de_sinopsis(cursor)
+
+        # Vectores CLIP de los chunks que aún no están en la caché
+        faltan = [c for c in chunks if c["id_embedding"] not in _VECTORES_CLIP_SINOPSIS]
+        if faltan:
+            textos = [f"Película {c['titulo']}: {c['chunk_texto']}" for c in faltan]
+            vectores = modelo_clip_texto().encode(textos, normalize_embeddings=True, batch_size=16)
+            for c, v in zip(faltan, vectores):
+                _VECTORES_CLIP_SINOPSIS[c["id_embedding"]] = v
+
+        # Similitud coseno = producto punto, porque todos los vectores están normalizados
+        # (es lo mismo que calcula 1 - (a <=> b) en pgvector)
+        for c in chunks:
+            c["similitud"] = float(np.dot(vector, _VECTORES_CLIP_SINOPSIS[c["id_embedding"]]))
+
+        # De mayor a menor similitud, y solo el mejor chunk de cada película
+        mejores, vistas = [], set()
+        for c in sorted(chunks, key=lambda c: c["similitud"], reverse=True):
+            if c["id_pelicula"] not in vistas:
+                vistas.add(c["id_pelicula"])
+                mejores.append(c)
+            if len(mejores) == k:
+                break
+
+        # Se guarda: consulta 'vectorial' con la estrategia de los chunks, el vector de la
+        # imagen en vector_clip, y cada chunk devuelto en resultado (id_embedding + similitud)
+        guardar_consulta(cursor, f"[imagen -> texto] {nombre_archivo}", None, "vectorial",
+                         ESTRATEGIA_IMAGEN_TEXTO, k, None, vector_clip=vector, chunks=mejores)
+    return mejores
 
 
 # =====================================================
