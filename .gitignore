@@ -1,0 +1,19 @@
+# Claves y configuración local: NUNCA se suben a GitHub
+.env
+
+# Archivos que genera Python al ejecutarse
+__pycache__/
+*.pyc
+
+# Entornos virtuales (por si alguien corre sin Docker)
+venv/
+.venv/
+
+# Datos descargados por los scripts (afiches, críticas, etc.)
+data/*
+!data/.gitkeep
+
+# Archivos del sistema operativo y del editor
+.DS_Store
+Thumbs.db
+.vscode/

@@ -1,0 +1,20 @@
+# Tema oscuro de cine para toda la app
+[theme]
+base = "dark"
+primaryColor = "#E50914"          # rojo cine
+backgroundColor = "#0B0B0F"
+secondaryBackgroundColor = "#1A1A22"
+textColor = "#F5F5F5"
+
+[server]
+# Necesario para que Streamlit detecte cambios en archivos montados desde Windows
+runOnSave = true
+fileWatcherType = "poll"
+
+[client]
+# Oculta el botón "Deploy" y el menú de desarrollador (la app no se publica)
+toolbarMode = "minimal"
+
+[browser]
+# No enviar estadísticas de uso a Streamlit
+gatherUsageStats = false

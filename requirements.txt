@@ -1,0 +1,18 @@
+# Librerías de Python que se instalan dentro del contenedor.
+# (torch se instala aparte en el Dockerfile, en su versión liviana solo-CPU)
+
+# --- Base (Fase 0 a 2) ---
+streamlit==1.66.1        # interfaz web de la app
+psycopg2-binary==2.9.13  # conexión a PostgreSQL (Neon) con SQL escrito a mano
+python-dotenv==1.2.4     # lee las claves del archivo .env
+pandas==3.1.2            # tablas para mostrar resultados
+requests==2.34.2         # llamadas HTTP (API de TMDB, Wikipedia, Groq)
+tzdata==2026.6           # zonas horarias (hora de Colombia para las funciones)
+
+# --- IA: chunking y embeddings (Fase 3) ---
+sentence-transformers==6.3.0     # modelos MiniLM multilingüe y CLIP
+langchain-text-splitters==1.2.0  # SentenceTransformersTokenTextSplitter (fixed-size)
+nltk==3.10.4                     # separar oraciones en español (sentence-aware y semantic)
+pillow==13.0.0                   # abrir los afiches para CLIP
+
+ragas==0.4.4                     # métricas del experimento: faithfulness, answer_relevancy, context_recall

@@ -1,0 +1,21 @@
+# =====================================================
+# Cinepailas - docker compose
+# Con "docker compose up --build" se construye la imagen y se arranca la app.
+# =====================================================
+services:
+  app:
+    build: .                    # usa el Dockerfile de esta carpeta
+    container_name: cinepailas
+    ports:
+      - "8501:8501"             # localhost:8501 de Windows -> puerto 8501 del contenedor
+    env_file:
+      - .env                    # carga DATABASE_URL, LLM_API_KEY, TMDB_API_KEY, etc.
+    volumes:
+      - .:/app                  # monta el código: los cambios se ven sin reconstruir
+      - modelos:/root/.cache/huggingface   # guarda los modelos descargados (MiniLM, CLIP)
+    restart: unless-stopped
+
+# Volumen con nombre: sobrevive aunque se borre el contenedor,
+# así los modelos se descargan una sola vez
+volumes:
+  modelos:

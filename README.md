@@ -1,0 +1,148 @@
+# 🎬 Cinepailas
+
+Sistema híbrido **relacional-vectorial** para RAG sobre un cine.
+Proyecto de Bases de Datos Relacionales: Nicolás Olarte, Santiago Betancur y Estith Jakobo Álvarez Quintero.
+
+- Los datos del cine (películas, funciones, salas, asientos y boletas) viven en **tablas relacionales**.
+- Las sinopsis, las reseñas y las críticas largas viven como **embeddings** en la misma base: **PostgreSQL + pgvector en Neon**.
+- Un **asistente con IA** responde preguntas en lenguaje natural ("una comedia para ver en familia esta noche") combinando búsqueda semántica con filtros SQL.
+- **Aporte diferenciador (RF-08):** el asistente solo recomienda películas que se pueden ver de verdad, es decir, con una función próxima y asientos libres.
+
+---
+
+## Qué hay en la app (http://localhost:8501)
+
+| Página | Qué hace | Requisito |
+|---|---|---|
+| 🤖 **Asistente IA** | Chat con RAG. Muestra la respuesta con citas [n], los chunks usados como fuentes, los afiches recomendados con su próxima función y el **SQL exacto** que se ejecutó. Permite elegir la estrategia de chunking y el k. | RF-02, RF-04, RF-05, RF-08 |
+| 🎬 **Cartelera** | Afiches con filtros de género, clasificación, idioma, fecha de estreno y día de función. | RF-01 |
+| 🎞️ **Detalle de película** | Sinopsis, ficha, reparto, funciones con su ocupación, reseñas (y formulario para escribir una nueva) y la crítica extensa. | RF-07 |
+| 🎟️ **Comprar boleta** | Mapa de asientos (libres y ocupados) y registro de la venta en `boleta`. | RF-07 |
+| 🖼️ **Buscar por afiche** | Describe un afiche con palabras y CLIP lo encuentra mirando las imágenes. | RF-03 |
+| 📊 **Experimento** | Métricas RAGAS por estrategia de chunking (tabla y gráfica), resultados por tipo de pregunta y las 30 preguntas con su ground_truth. | RF-06 |
+
+Al final de cada página hay un botón **"🔍 Ver consultas SQL de esta página"** con el SQL que se ejecutó, con los valores ya puestos.
+
+Cada pregunta al asistente queda guardada en `pregunta`, `consulta` (con su estrategia y su k), `query_embeddings` (el vector de la pregunta) y `resultado` (cada chunk recuperado, con su posición y su similitud).
+
+---
+
+## Tecnología
+
+| Parte | Qué se usa |
+|---|---|
+| Base de datos | Neon (PostgreSQL 16 + pgvector 0.8). Esquema en `docs/schema.sql` (22 tablas), índices HNSW con distancia coseno |
+| App | Streamlit 1.66 (Python 3.11), SQL escrito a mano con psycopg2 (sin ORM) |
+| Embeddings de texto | `paraphrase-multilingual-MiniLM-L12-v2` (384 dimensiones, multilingüe) |
+| Embeddings de afiches | CLIP `clip-ViT-B-32` (512 dimensiones) sobre los píxeles; `clip-ViT-B-32-multilingual-v1` para las descripciones en español |
+| Chunking | fixed-size (128 tokens, overlap 16) · sentence-aware (3 oraciones, overlap 1, NLTK en español) · semantic (coseno ≥ 0.80, tope de 128 tokens) |
+| LLM | Groq (gratis, compatible con OpenAI): `openai/gpt-oss-120b` para responder; `openai/gpt-oss-20b` como juez de RAGAS |
+| Evaluación | RAGAS 0.4.4: faithfulness, answer_relevancy y context_recall |
+| Entorno | Docker + docker compose |
+
+---
+
+## Cómo correrlo desde cero
+
+### 0. Lo que se necesita
+
+1. **Docker Desktop** instalado y abierto.
+2. Una base de datos en **Neon** (gratis). Se copia la *connection string* desde Dashboard → Connect.
+3. Una clave de **Groq** (gratis), en https://console.groq.com/keys.
+4. Una clave de **TMDB** (gratis), en https://www.themoviedb.org → Configuración → API.
+
+### 1. Descargar el proyecto y poner las claves
+
+```powershell
+git clone https://github.com/santibetan947/bases-de-datos-relacionales.git
+cd bases-de-datos-relacionales
+copy .env.example .env
+```
+
+Abre el archivo `.env` y llena `DATABASE_URL`, `LLM_API_KEY` y `TMDB_API_KEY`.
+El `.env` **no se sube a GitHub** porque está en `.gitignore`.
+
+### 2. Construir y arrancar el contenedor
+
+```powershell
+docker compose up -d --build
+```
+
+La primera vez tarda varios minutos, porque instala PyTorch, sentence-transformers, RAGAS, etc.
+
+### 3. Crear las tablas y cargar los datos (en este orden)
+
+```powershell
+docker compose exec app python scripts/crear_tablas.py           # las 22 tablas de docs/schema.sql
+docker compose exec app python scripts/cargar_peliculas.py       # 40 películas, sinopsis y afiches (TMDB)
+docker compose exec app python scripts/cargar_criticas.py        # 40 críticas extensas (Wikipedia en español)
+docker compose exec app python scripts/cargar_datos_ejemplo.py   # salas, asientos, usuarios, funciones, boletas, 200 reseñas
+docker compose exec app python scripts/generar_embeddings.py     # chunks de las 3 estrategias + vectores CLIP
+```
+
+`generar_embeddings.py` descarga los modelos la primera vez (unos 1 GB). Quedan guardados en el volumen `modelos`.
+
+### 4. Abrir la app
+
+http://localhost:8501
+
+### 5. Correr el experimento (Fase 6)
+
+```powershell
+docker compose exec app python scripts/experimento.py
+```
+
+El script hace lo siguiente:
+
+1. Guarda las 30 preguntas de `docs/preguntas_experimento.json` en `pregunta`, con su `ground_truth`. Son 10 de sinopsis y reseñas, 10 de críticas y 10 híbridas.
+2. Corre cada pregunta con las 3 estrategias y k = 5, lo que da **90 consultas**.
+3. Las evalúa con **RAGAS** y guarda las métricas en `evaluacion`.
+
+Tarda alrededor de 1 a 2 horas por los límites gratis de Groq (8.000 tokens por minuto y 200.000 por día por modelo). Si se interrumpe o se acaba el cupo diario, basta con volver a correrlo: sigue donde quedó.
+
+Para dejarlo corriendo en segundo plano con un registro:
+
+```powershell
+docker compose exec -d app sh -c "python -u scripts/experimento.py > data/log_fase6.txt 2>&1"
+Get-Content data\log_fase6.txt -Wait -Tail 20     # para ver cómo va (Ctrl+C solo deja de mirar)
+```
+
+---
+
+## Mantenimiento y comprobaciones
+
+| Comando | Para qué |
+|---|---|
+| `docker compose exec app python scripts/cargar_datos_ejemplo.py --solo-funciones` | Renueva las funciones (10 días desde hoy). Hazlo si ya pasaron las fechas. |
+| `docker compose exec app python scripts/auditoria.py` | Revisa todo el sistema (unas 200 comprobaciones) y deja el reporte en `data/auditoria.md`. |
+| `docker compose exec app python scripts/probar_rag.py "tu pregunta"` | Prueba el asistente desde la consola. |
+| `docker compose restart` | Reinicia la app (necesario después de cambiar `rag.py` o `db.py`). |
+| `docker compose logs -f app` | Ver los mensajes de la app. |
+| `docker compose down` | Apagar el contenedor. |
+
+---
+
+## Estructura del código
+
+```
+app.py              menú de páginas y SQL visible al pie de cada página
+db.py               conexión a Neon y todas las consultas SQL de las páginas
+rag.py              búsqueda híbrida, RF-08, rankings SQL, LLM y guardado de cada consulta
+chunking.py         las 3 estrategias de chunking
+modelos.py          carga de los modelos MiniLM y CLIP
+llm.py              llamada al LLM (Groq) con reintentos
+estilos.py          estilo visual de cine (CSS)
+pages/              una página de Streamlit por archivo
+scripts/            creación de tablas, carga de datos, embeddings, experimento y auditoría
+docs/               schema.sql, documento de la Entrega 1, revisión del profesor, ERD y preguntas del experimento
+```
+
+---
+
+## Decisiones y limitaciones conocidas (para la sustentación)
+
+- **Groq en vez de gpt-4o-mini.** La Entrega 1 decía gpt-4o-mini. Se usó Groq porque es gratis. `llama-3.3-70b-versatile` fue retirado en agosto de 2026, así que se usa `openai/gpt-oss-120b`. El juez de RAGAS es un modelo distinto (`gpt-oss-20b`), por el cupo diario de Groq y para que el modelo no se califique a sí mismo. Las 3 estrategias de una misma pregunta siempre las califica el mismo juez.
+- **En el experimento, los filtros de cada pregunta son fijos** (en el JSON) y no incluyen el RF-08. Las funciones cambian cada día, y el ground_truth no puede depender de la fecha en que se corre el experimento. El RF-08 se demuestra en vivo en el asistente.
+- **Límite de 128 tokens.** El modelo multilingüe lee como máximo 128 tokens. Algunos chunks lo pasan: en fixed-size, por 1 token, porque el tokenizador no es exactamente reversible; en sentence-aware, cuando 3 oraciones de Wikipedia son largas; en semantic, cuando una sola oración es muy larga. En esos casos el modelo ignora lo que sobra. Es parte de lo que mide el experimento.
+- **Paddington 2** tiene una crítica de 529 palabras, porque Wikipedia en español no tiene más texto sobre ella. Las otras 39 tienen entre 800 y 1.500.
+- **Las reseñas** las generó un LLM a partir de la sinopsis, con calificaciones del 1 al 5, así que muchas películas quedan con un promedio parecido.

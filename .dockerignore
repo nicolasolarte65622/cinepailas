@@ -1,0 +1,7 @@
+# Archivos que NO se copian a la imagen de Docker
+.env
+.git
+__pycache__
+venv
+.venv
+data
