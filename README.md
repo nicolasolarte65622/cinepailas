@@ -54,8 +54,8 @@ Cada pregunta al asistente queda guardada en `pregunta`, `consulta` (con su estr
 ### 1. Descargar el proyecto y poner las claves
 
 ```powershell
-git clone https://github.com/santibetan947/bases-de-datos-relacionales.git
-cd bases-de-datos-relacionales
+git clone https://github.com/nicolasolarte65622/cinepailas.git
+cd cinepailas
 copy .env.example .env
 ```
 

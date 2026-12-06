@@ -33,7 +33,7 @@ MAX_PALABRAS = 1500
 # Wikipedia pide que cada programa se identifique con un "User-Agent"
 sesion = requests.Session()
 sesion.headers["User-Agent"] = ("Cinepailas/1.0 (proyecto universitario de bases de datos; "
-                                "https://github.com/santibetan947/bases-de-datos-relacionales) python-requests")
+                                "https://github.com/nicolasolarte65622/cinepailas) python-requests")
 
 def pedir_json(url, parametros, intentos=4):
     """Hace una petición GET y devuelve el JSON, reintentando si el servidor falla.
