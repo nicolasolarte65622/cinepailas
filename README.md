@@ -118,6 +118,26 @@ docker compose exec -d app sh -c "python -u scripts/experimento.py > data/log_fa
 Get-Content data\log_fase6.txt -Wait -Tail 20     # para ver cómo va (Ctrl+C solo deja de mirar)
 ```
 
+### Resultados del experimento (90 de 90 consultas evaluadas)
+
+| Estrategia | faithfulness | answer_relevancy | context_recall |
+|---|---|---|---|
+| fixed-size | 0,680 | **0,539** | **0,706** |
+| sentence-aware | **0,685** | 0,532 | 0,672 |
+| semantic | 0,622 | 0,500 | 0,683 |
+
+context_recall por tipo de pregunta: en críticas extensas gana fixed-size (0,717), en sinopsis y reseñas gana sentence-aware (0,567) y en las preguntas híbridas gana semantic (0,917). Por eso el asistente usa semantic por defecto. La interpretación completa está en el informe final (`docs/E2_Relacionales_Olarte_Betancur_Alvarez.pdf`).
+
+---
+
+## Documentos de la entrega
+
+| Archivo | Qué es |
+|---|---|
+| `docs/E2_Relacionales_Olarte_Betancur_Alvarez.pdf` / `.docx` | **Informe final** (máximo 12 páginas): arquitectura, resultados de las consultas híbridas y del experimento de chunking. |
+| `docs/Anexo_documentacion_completa_Cinepailas.pdf` / `.docx` | Anexo: bitácora de correcciones de la Entrega 1, diseño completo (universo del discurso, ERD, 3FN), implementación, verificación y `schema.sql`. |
+| `docs/Guia_estudio_Cinepailas.docx` | Guía de estudio del grupo para la sustentación. |
+
 ---
 
 ## Mantenimiento y comprobaciones
@@ -145,7 +165,8 @@ llm.py              llamada al LLM (Groq) con reintentos
 estilos.py          estilo visual de cine (CSS)
 pages/              una página de Streamlit por archivo
 scripts/            creación de tablas, carga de datos, embeddings, experimento y auditoría
-docs/               schema.sql, documento de la Entrega 1, revisión del profesor, ERD y preguntas del experimento
+docs/               informe final (máx. 12 páginas), anexo con la documentación completa, schema.sql,
+                    Entrega 1 corregida, revisión de la Entrega 1, ERD, guía de estudio y preguntas del experimento
 ```
 
 ---
