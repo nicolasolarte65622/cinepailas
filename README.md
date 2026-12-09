@@ -135,7 +135,6 @@ context_recall por tipo de pregunta: en críticas extensas gana fixed-size (0,71
 | Archivo | Qué es |
 |---|---|
 | `docs/E2_Relacionales_Olarte_Betancur_Alvarez.docx` | **Informe final** (máximo 12 páginas): arquitectura, resultados de las consultas híbridas y del experimento de chunking. |
-| `docs/Anexo_documentacion_completa_Cinepailas.pdf` / `.docx` | Anexo: bitácora de correcciones de la Entrega 1, diseño completo (universo del discurso, ERD, 3FN), implementación, verificación y `schema.sql`. |
 
 ---
 
@@ -164,8 +163,8 @@ llm.py              llamada al LLM (Groq) con reintentos
 estilos.py          estilo visual de cine (CSS)
 pages/              una página de Streamlit por archivo
 scripts/            creación de tablas, carga de datos, embeddings, experimento y auditoría
-docs/               informe final (máx. 12 páginas), anexo con la documentación completa, schema.sql,
-                    Entrega 1 corregida, revisión de la Entrega 1, ERD, guía de estudio y preguntas del experimento
+docs/               informe final (máx. 12 páginas), schema.sql, Entrega 1 corregida,
+                    revisión de la Entrega 1, ERD y preguntas del experimento
 ```
 
 ---
