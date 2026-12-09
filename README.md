@@ -126,7 +126,7 @@ Get-Content data\log_fase6.txt -Wait -Tail 20     # para ver cómo va (Ctrl+C so
 | sentence-aware | **0,685** | 0,532 | 0,672 |
 | semantic | 0,622 | 0,500 | 0,683 |
 
-context_recall por tipo de pregunta: en críticas extensas gana fixed-size (0,717), en sinopsis y reseñas gana sentence-aware (0,567) y en las preguntas híbridas gana semantic (0,917). Por eso el asistente usa semantic por defecto. La interpretación completa está en el informe final (`docs/E2_Relacionales_Olarte_Betancur_Alvarez.pdf`).
+context_recall por tipo de pregunta: en críticas extensas gana fixed-size (0,717), en sinopsis y reseñas gana sentence-aware (0,567) y en las preguntas híbridas gana semantic (0,917). Por eso el asistente usa semantic por defecto. La interpretación completa está en el informe final (`docs/E2_Relacionales_Olarte_Betancur_Alvarez.docx`).
 
 ---
 
@@ -134,9 +134,8 @@ context_recall por tipo de pregunta: en críticas extensas gana fixed-size (0,71
 
 | Archivo | Qué es |
 |---|---|
-| `docs/E2_Relacionales_Olarte_Betancur_Alvarez.pdf` / `.docx` | **Informe final** (máximo 12 páginas): arquitectura, resultados de las consultas híbridas y del experimento de chunking. |
+| `docs/E2_Relacionales_Olarte_Betancur_Alvarez.docx` | **Informe final** (máximo 12 páginas): arquitectura, resultados de las consultas híbridas y del experimento de chunking. |
 | `docs/Anexo_documentacion_completa_Cinepailas.pdf` / `.docx` | Anexo: bitácora de correcciones de la Entrega 1, diseño completo (universo del discurso, ERD, 3FN), implementación, verificación y `schema.sql`. |
-| `docs/Guia_estudio_Cinepailas.docx` | Guía de estudio del grupo para la sustentación. |
 
 ---
 
