@@ -7,11 +7,14 @@
 #   Pestaña 3) imagen -> texto:  subes una imagen y se buscan las sinopsis más cercanas
 # (La cuarta, texto -> texto, es el RAG de la página "Asistente IA".)
 # =====================================================
+# hashlib: calcula una "huella" (md5) de la imagen para saber si cambió
+# PIL (Pillow): abre imágenes en Python
 import hashlib
 
 import streamlit as st
 from PIL import Image
 
+# Funciones de búsqueda con CLIP (rag.py) y de consulta SQL (db.py)
 from estilos import CARPETA_AFICHES, afiche, encabezado
 from rag import buscar_afiches, buscar_afiches_por_imagen, buscar_textos_por_imagen
 from db import consultar
@@ -21,6 +24,7 @@ encabezado("Buscar por afiche", "Búsquedas multimodales con CLIP: texto → ima
 
 def mostrar_afiches(resultados, prefijo):
     """Dibuja los afiches encontrados en filas de 6, con su similitud y botón de detalle."""
+    # Recibe: la lista de resultados y un prefijo (para claves únicas de botones).
     POR_FILA = 6
     for inicio in range(0, len(resultados), POR_FILA):
         columnas = st.columns(POR_FILA)
@@ -38,17 +42,21 @@ def elegir_imagen(prefijo):
     """Deja subir una imagen o escoger un afiche del catálogo (útil para la demo).
 
     Devuelve (imagen PIL, nombre, bytes) o (None, None, None) si aún no hay imagen."""
+    # Recibe: un prefijo (para que cada pestaña tenga sus propios controles).
     origen = st.radio("¿De dónde sale la imagen?", ["Subir una imagen", "Usar un afiche del catálogo"],
                       horizontal=True, key=f"{prefijo}_origen")
     if origen == "Subir una imagen":
         archivo = st.file_uploader("Imagen (JPG o PNG)", type=["jpg", "jpeg", "png", "webp"], key=f"{prefijo}_archivo")
         if archivo is None:
             return None, None, None
+        # getvalue(): los bytes del archivo subido
         datos = archivo.getvalue()
         return Image.open(archivo), archivo.name, datos
 
     # Afiches ya descargados en data/afiches/<id_pelicula>.jpg
+    # SQL: id y título de todas las películas, en orden alfabético
     peliculas = consultar("SELECT id_pelicula, titulo FROM pelicula ORDER BY titulo;")
+    # Se dejan solo las que tienen su archivo de afiche descargado
     peliculas = [p for p in peliculas if (CARPETA_AFICHES / f"{p['id_pelicula']}.jpg").exists()]
     if not peliculas:
         st.warning("No se encontraron afiches en data/afiches/. Sube una imagen.")
@@ -63,6 +71,8 @@ def buscar_una_vez(clave, funcion, imagen, nombre, datos, k):
 
     Streamlit vuelve a correr la página con cada clic; sin esto, cada clic
     guardaría otra consulta repetida en la base de datos."""
+    # Recibe: una clave, la función de búsqueda, la imagen, su nombre, sus bytes y k.
+    # Devuelve: la lista de resultados (nueva o la que ya estaba guardada).
     huella = (hashlib.md5(datos).hexdigest(), k)
     if st.session_state.get(f"{clave}_huella") != huella:
         st.session_state[f"{clave}_resultados"] = funcion(imagen, nombre, k=k)
@@ -70,6 +80,7 @@ def buscar_una_vez(clave, funcion, imagen, nombre, datos, k):
     return st.session_state[f"{clave}_resultados"]
 
 
+# Tres pestañas, una por cada tipo de búsqueda
 texto_imagen, imagen_imagen, imagen_texto = st.tabs(
     ["✍️ Texto → imagen", "🖼️ Imagen → imagen", "📝 Imagen → texto"])
 
@@ -90,6 +101,7 @@ with texto_imagen:
 
     if descripcion:
         with st.spinner("Comparando tu descripción con los 40 afiches..."):
+            # rag.buscar_afiches: vector CLIP de la frase + SELECT ... ORDER BY <=> en embeddings_imagen
             resultados = buscar_afiches(descripcion, k=int(k))
         mostrar_afiches(resultados, "ti")
         st.caption("Quedó guardada como consulta 'vectorial' con el vector CLIP de la frase en query_embeddings.")
@@ -106,6 +118,7 @@ with imagen_imagen:
     if imagen is not None:
         st.image(datos, caption=f"Imagen de consulta: {nombre}", width=160)
         with st.spinner("Calculando el vector de la imagen y comparando con los 40 afiches..."):
+            # rag.buscar_afiches_por_imagen: vector CLIP de la imagen + mismo SELECT con <=>
             resultados = buscar_una_vez("ii", buscar_afiches_por_imagen, imagen, nombre, datos, int(k))
         mostrar_afiches(resultados, "ii")
         st.caption("Si la imagen es un afiche del catálogo, el primero es él mismo (similitud ≈ 1.000). "
@@ -123,6 +136,7 @@ with imagen_texto:
     if imagen is not None:
         st.image(datos, caption=f"Imagen de consulta: {nombre}", width=160)
         with st.spinner("Comparando la imagen con las sinopsis (la primera vez tarda unos segundos más)..."):
+            # rag.buscar_textos_por_imagen: compara la imagen con los chunks de sinopsis
             resultados = buscar_una_vez("it", buscar_textos_por_imagen, imagen, nombre, datos, int(k))
         for posicion, r in enumerate(resultados, start=1):
             with st.container(border=True):

@@ -8,6 +8,7 @@
 # Para borrar todo y crearlo de nuevo (¡se pierden los datos!):
 #   docker compose exec app python scripts/crear_tablas.py --reiniciar
 # =====================================================
+# sys: leer los argumentos (--reiniciar); Path: rutas de archivos
 import sys
 from pathlib import Path
 
@@ -29,6 +30,9 @@ TABLAS_ESPERADAS = [
 
 def tablas_existentes(cursor):
     """Devuelve la lista de tablas que hay hoy en el esquema 'public' de la base."""
+    # Recibe: un cursor. Devuelve: lista de nombres de tablas.
+    # SQL: information_schema es el "catálogo" de PostgreSQL (datos sobre las tablas).
+    # Se piden las tablas normales (BASE TABLE, no vistas) del esquema 'public'.
     cursor.execute("""
         SELECT t.table_name
         FROM information_schema.tables AS t
@@ -39,8 +43,10 @@ def tablas_existentes(cursor):
 
 
 def main():
+    # ¿Se escribió --reiniciar al correr el script?
     reiniciar = "--reiniciar" in sys.argv
 
+    # Se abre la conexión a Neon y un cursor para ejecutar SQL
     conexion = conectar()
     cursor = conexion.cursor()
     print("✅ Conectado a Neon")
@@ -49,6 +55,7 @@ def main():
     if reiniciar:
         print("⚠️  Borrando las tablas existentes...")
         for tabla in TABLAS_ESPERADAS:
+            # SQL: DROP TABLE borra la tabla; IF EXISTS evita error si no existe
             cursor.execute(f"DROP TABLE IF EXISTS {tabla} CASCADE;")
         conexion.commit()
 
@@ -64,9 +71,11 @@ def main():
 
     # ---------- Verificación ----------
     existentes = tablas_existentes(cursor)
+    # Tablas que debían existir y no aparecen
     faltan = [t for t in TABLAS_ESPERADAS if t not in existentes]
 
     # Revisamos que la extensión pgvector esté activa (necesaria para VECTOR(384) y VECTOR(512))
+    # SQL: pg_extension lista las extensiones instaladas; se busca 'vector' (pgvector)
     cursor.execute("SELECT e.extversion FROM pg_extension AS e WHERE e.extname = 'vector';")
     fila = cursor.fetchone()
     print(f"✅ pgvector activo (versión {fila[0]})" if fila else "❌ pgvector NO está activo")
@@ -81,9 +90,11 @@ def main():
     else:
         print(f"\n🎉 Están las {len(TABLAS_ESPERADAS)} tablas del esquema.")
 
+    # Se cierran el cursor y la conexión
     cursor.close()
     conexion.close()
 
 
+# Esto hace que main() solo corra cuando se ejecuta el archivo directamente
 if __name__ == "__main__":
     main()

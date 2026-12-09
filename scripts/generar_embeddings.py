@@ -13,20 +13,25 @@
 # Para rehacer solo algunas estrategias (los afiches y las demás se quedan):
 #   docker compose exec app python scripts/generar_embeddings.py --rehacer sentence-aware semantic
 # =====================================================
+# sys: argumentos; time: medir tiempos; BytesIO: abrir una imagen descargada en memoria
 import sys
 import time
 from io import BytesIO
 from pathlib import Path
 
+# requests: descargar afiches; PIL: abrir imágenes
+# execute_values: inserta muchas filas en un solo INSERT (mucho más rápido)
 import requests
 from PIL import Image
 from psycopg2.extras import execute_values
 
+# Agrega la carpeta del proyecto a la ruta para importar los módulos propios
 sys.path.append(str(Path(__file__).resolve().parent.parent))
 from chunking import ESTRATEGIAS, hacer_chunks  # noqa: E402
 from db import conectar, contar_filas  # noqa: E402
 from modelos import modelo_clip, modelo_texto, vector_a_texto  # noqa: E402
 
+# Carpeta con los afiches descargados (<proyecto>/data/afiches)
 CARPETA_AFICHES = Path(__file__).resolve().parent.parent / "data" / "afiches"
 
 
@@ -39,6 +44,8 @@ def embeddings_de_texto():
     Así la conexión con Neon dura pocos segundos y no se cae mientras el
     modelo calcula. Si una estrategia ya estaba guardada, se salta.
     """
+    # Recibe: nada. No devuelve nada; llena la tabla embeddings_texto.
+    # SQL 1: id y texto de todos los documentos (sinopsis, reseñas y críticas)
     with conectar() as conexion, conexion.cursor() as cursor:
         cursor.execute("""
             SELECT d.id_documento, d.texto
@@ -47,6 +54,7 @@ def embeddings_de_texto():
         """)
         documentos = cursor.fetchall()
         # Estrategias que ya tienen chunks guardados
+        # SQL 2: DISTINCT = estrategias que ya tienen chunks (para no repetirlas)
         cursor.execute("SELECT DISTINCT e.estrategia_chunking FROM embeddings_texto AS e;")
         hechas = {fila[0] for fila in cursor.fetchall()}
 
@@ -75,6 +83,8 @@ def embeddings_de_texto():
 
         # ---------- 2) Guardar todo de una vez (conexión nueva y corta) ----------
         with conectar() as conexion, conexion.cursor() as cursor:
+            # SQL: INSERT masivo; execute_values reemplaza "VALUES %s" por muchas filas
+            # (de a 200 por envío). El template convierte el texto del vector a tipo vector.
             execute_values(cursor, """
                 INSERT INTO embeddings_texto
                     (id_documento, chunk_id, estrategia_chunking, chunk_texto, vector_embedding)
@@ -86,15 +96,19 @@ def embeddings_de_texto():
 
 def abrir_afiche(id_pelicula, url_imagen):
     """Abre el afiche desde data/afiches/; si no está, lo descarga de TMDB."""
+    # Recibe: el id de la película y la URL. Devuelve: la imagen en RGB.
     archivo = CARPETA_AFICHES / f"{id_pelicula}.jpg"
     if archivo.exists():
         return Image.open(archivo).convert("RGB")
+    # Si no está descargado, se baja de internet
     respuesta = requests.get(url_imagen, timeout=30)
     return Image.open(BytesIO(respuesta.content)).convert("RGB")
 
 
 def embeddings_de_imagenes():
     """CLIP convierte los PÍXELES de cada afiche (no la URL) en un vector de 512."""
+    # Recibe: nada. Llena la tabla embeddings_imagen.
+    # SQL 1: id, película y URL de todos los afiches (tabla imagen)
     with conectar() as conexion, conexion.cursor() as cursor:
         cursor.execute("SELECT i.id_imagen, i.id_pelicula, i.url_imagen FROM imagen AS i ORDER BY i.id_imagen;")
         imagenes = cursor.fetchall()
@@ -106,6 +120,7 @@ def embeddings_de_imagenes():
 
     # Guardar (conexión nueva y corta)
     with conectar() as conexion, conexion.cursor() as cursor:
+        # SQL 2: INSERT masivo en embeddings_imagen (id_imagen + vector de 512)
         execute_values(cursor, "INSERT INTO embeddings_imagen (id_imagen, vector_embedding) VALUES %s;",
                        filas, template="(%s, %s::vector)")
     print(f"✅ {len(filas)} afiches vectorizados con CLIP")
@@ -114,6 +129,9 @@ def embeddings_de_imagenes():
 def resumen(cursor):
     """Muestra cuántos chunks quedaron por estrategia y tipo de documento.
     Sirve para la sustentación: se ve que las estrategias cortan distinto."""
+    # Recibe: un cursor. Imprime una tabla en consola.
+    # SQL: une embeddings_texto con documento para agrupar por estrategia Y tipo.
+    # COUNT(*) = chunks; ::numeric evita división entera; AVG(LENGTH) = tamaño promedio.
     cursor.execute("""
         SELECT e.estrategia_chunking, d.tipo,
                COUNT(*)                                     AS chunks,
@@ -130,11 +148,13 @@ def resumen(cursor):
 
 
 def main():
+    # Antes de empezar se revisa que haya documentos cargados (Fase 2)
     with conectar() as conexion, conexion.cursor() as cursor:
         if contar_filas(cursor, "documento") == 0:
             sys.exit("❌ Primero corre los scripts de la Fase 2")
         if "--reiniciar" in sys.argv:
             # resultado apunta a embeddings_texto, así que se borra primero
+            # SQL: DELETE sin WHERE borra todas las filas de la tabla
             cursor.execute("DELETE FROM resultado;")
             cursor.execute("DELETE FROM embeddings_texto;")
             cursor.execute("DELETE FROM embeddings_imagen;")
@@ -144,16 +164,20 @@ def main():
             #   python scripts/generar_embeddings.py --rehacer sentence-aware semantic
             rehacer = [e for e in sys.argv[sys.argv.index("--rehacer") + 1:] if e in ESTRATEGIAS]
             # Primero los resultados de consultas que apuntan a esos chunks (FK de resultado)
+            # SQL: DELETE ... USING es un DELETE con JOIN: borra los resultados cuyo
+            # chunk (id_embedding) pertenece a una de las estrategias a rehacer
             cursor.execute("""
                 DELETE FROM resultado AS r
                 USING embeddings_texto AS e
                 WHERE e.id_embedding = r.id_embedding AND e.estrategia_chunking = ANY(%s);
             """, (rehacer,))
+            # SQL: luego se borran los chunks de esas estrategias
             cursor.execute("DELETE FROM embeddings_texto AS e WHERE e.estrategia_chunking = ANY(%s);", (rehacer,))
             print(f"⚠️  Chunks borrados para rehacer: {', '.join(rehacer)}")
         imagenes_hechas = contar_filas(cursor, "embeddings_imagen") > 0
 
     print("Cargando modelos (la primera vez se descargan, puede tardar unos minutos)...")
+    # Se cargan los modelos antes, para que la descarga no pase en medio del trabajo
     modelo_texto()
     modelo_clip()
 
@@ -164,6 +188,7 @@ def main():
     else:
         embeddings_de_imagenes()
 
+    # Resumen final: chunks por estrategia y total de filas de cada tabla
     with conectar() as conexion, conexion.cursor() as cursor:
         resumen(cursor)
         print(f"\n🎉 embeddings_texto: {contar_filas(cursor, 'embeddings_texto')} filas · "

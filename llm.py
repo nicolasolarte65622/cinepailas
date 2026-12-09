@@ -4,14 +4,18 @@
 # Usamos Groq, que es gratis y "compatible con OpenAI": se le manda
 # una lista de mensajes y devuelve la respuesta en texto.
 # =====================================================
+# os: leer variables de entorno; time: esperar entre intentos
+# requests: hacer peticiones HTTP a la API del LLM
 import os
 import time
 
 import requests
 from dotenv import load_dotenv
 
+# Carga las variables del archivo .env (clave de la API, modelo...)
 load_dotenv()
 
+# Clave de Groq, dirección de la API y modelo principal (con valores por defecto)
 LLM_API_KEY = os.getenv("LLM_API_KEY")
 LLM_BASE_URL = os.getenv("LLM_BASE_URL", "https://api.groq.com/openai/v1")
 LLM_MODEL = os.getenv("LLM_MODEL", "openai/gpt-oss-120b")
@@ -23,11 +27,13 @@ LLM_MODELO_RESPALDO = "openai/gpt-oss-20b"
 
 def preguntar_llm(mensajes, temperatura=0.0, formato_json=False, intentos=8, esfuerzo="low"):
     """Pregunta al modelo principal y, si se le acabó el cupo diario, al de respaldo."""
+    # Recibe: la lista de mensajes y opciones. Devuelve: el texto que respondió el LLM.
     try:
         return _preguntar_modelo(LLM_MODEL, mensajes, temperatura, formato_json, intentos, esfuerzo)
     except RuntimeError as error:
         # Se lee aquí (y no arriba) para que el experimento pueda desactivarlo
         respaldo = os.getenv("LLM_FALLBACK_MODEL", LLM_MODELO_RESPALDO)
+        # Si el error no es de cupo diario, o no hay respaldo, se lanza el error tal cual
         if "CUPO DIARIO" not in str(error) or respaldo in ("", "none", LLM_MODEL):
             raise
         print(f"   (cupo diario de {LLM_MODEL} agotado; respondo con {respaldo})")
@@ -42,6 +48,8 @@ def _preguntar_modelo(modelo, mensajes, temperatura, formato_json, intentos, esf
     formato_json: True obliga al modelo a responder un JSON válido.
     esfuerzo: cuánto "piensa" un modelo gpt-oss antes de responder ("low", "medium" o "high").
     """
+    # Recibe: el modelo, los mensajes y opciones. Devuelve: el texto de la respuesta.
+    # "datos" es el cuerpo (JSON) de la petición, en el formato estándar de OpenAI
     datos = {
         "model": modelo,
         "messages": mensajes,
@@ -53,7 +61,9 @@ def _preguntar_modelo(modelo, mensajes, temperatura, formato_json, intentos, esf
     if "gpt-oss" in modelo:
         datos["reasoning_effort"] = esfuerzo
 
+    # Se intenta varias veces por si el servidor dice "espera un momento"
     for intento in range(1, intentos + 1):
+        # POST a /chat/completions con la clave en el encabezado Authorization
         respuesta = requests.post(
             f"{LLM_BASE_URL}/chat/completions",
             headers={"Authorization": f"Bearer {LLM_API_KEY}"},
@@ -73,6 +83,7 @@ def _preguntar_modelo(modelo, mensajes, temperatura, formato_json, intentos, esf
         if respuesta.status_code != 200:
             # Mostramos el mensaje que manda el servidor (ej.: "el modelo no existe")
             raise RuntimeError(f"Error {respuesta.status_code} del LLM: {respuesta.text[:500]}")
+        # Respuesta correcta: el texto está en choices[0].message.content
         return respuesta.json()["choices"][0]["message"]["content"]
 
     raise RuntimeError("El LLM no respondió después de varios intentos")

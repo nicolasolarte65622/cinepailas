@@ -4,18 +4,21 @@
 # búsqueda híbrida (vectores + filtros SQL) + RF-08 + LLM.
 # Muestra la respuesta, los afiches recomendados y los chunks usados como fuentes.
 # =====================================================
+# pandas: para mostrar la tabla del ranking; streamlit: dibuja la página
 import pandas as pd
 import streamlit as st
 
 from chunking import ESTRATEGIAS
 from db import formato_fecha_hora
 from estilos import afiche, encabezado, etiquetas, pesos
+# responder() (rag.py) hace todo el RAG: filtros, búsqueda híbrida, LLM y guardado en la BD
 from rag import responder
 
 encabezado("Asistente Cinepailas", "Pregúntame qué ver: solo te recomiendo películas con función y puestos libres.")
 
 # ---------- Configuración del experimento (barra lateral) ----------
 st.sidebar.subheader("⚙️ Configuración del RAG")
+# El usuario puede cambiar la estrategia de chunking y el k desde la barra lateral
 estrategia = st.sidebar.selectbox("Estrategia de chunking", ESTRATEGIAS, index=ESTRATEGIAS.index("semantic"))
 k = st.sidebar.slider("k (chunks recuperados)", min_value=1, max_value=10, value=5)
 if st.sidebar.button("🗑️ Borrar conversación"):
@@ -30,6 +33,7 @@ NOMBRES_TIPO = {"sinopsis": "Sinopsis", "resena": "Reseña", "critica": "Crític
 
 def describir_filtros(filtros):
     """Convierte el diccionario de filtros en etiquetas legibles."""
+    # Recibe: el diccionario de filtros. Devuelve: lista de textos con emoji para las etiquetas.
     textos = [f"🎬 {p}" for p in filtros.get("peliculas", [])]
     textos += [f"🎭 {g}" for g in filtros.get("generos", [])]
     if filtros.get("edad_maxima") is not None:
@@ -47,6 +51,7 @@ def describir_filtros(filtros):
 
 def mostrar_respuesta(numero, r):
     """Dibuja la respuesta del asistente con sus afiches y fuentes."""
+    # Recibe: el número del mensaje (para claves únicas de botones) y el resultado de responder().
     st.markdown(r["respuesta"])
     etiquetas(describir_filtros(r["filtros"]), "gris")
 
@@ -98,6 +103,7 @@ def mostrar_respuesta(numero, r):
 
 
 # ---------- Historial ----------
+# Se vuelven a dibujar todas las preguntas y respuestas anteriores
 for numero, mensaje in enumerate(st.session_state["chat"]):
     with st.chat_message("user", avatar="🧑"):
         st.markdown(mensaje["pregunta"])
@@ -118,6 +124,7 @@ if not st.session_state["chat"]:
     ])
 
 # ---------- Nueva pregunta ----------
+# chat_input: caja de texto del chat; si no escribió nada, se usa el ejemplo elegido
 pregunta = st.chat_input("Escribe tu pregunta, por ejemplo: una animada para ir con niños mañana") or ejemplo
 if pregunta:
     with st.chat_message("user", avatar="🧑"):
@@ -125,10 +132,12 @@ if pregunta:
     with st.chat_message("assistant", avatar="🎬"):
         with st.spinner("Buscando en críticas, reseñas y funciones..."):
             try:
+                # Aquí se ejecuta el RAG completo (varias consultas SQL + llamadas al LLM)
                 resultado = responder(pregunta, estrategia=estrategia, k=k)
             except Exception as error:   # por ejemplo, si Groq no responde
                 st.error(f"No pude responder: {error}")
                 st.stop()
+        # Se guarda la pregunta y el resultado en el historial y se dibuja la respuesta
         resultado["estrategia"], resultado["k"] = estrategia, k
         st.session_state["chat"].append({"pregunta": pregunta, "resultado": resultado})
         mostrar_respuesta(len(st.session_state["chat"]) - 1, resultado)

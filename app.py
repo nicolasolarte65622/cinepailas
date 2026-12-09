@@ -5,12 +5,16 @@
 #   2) arma el menú lateral con las 6 páginas (cada una está en pages/).
 # Se abre en http://localhost:8501
 # =====================================================
+# streamlit: la librería que dibuja la página web con Python
 import streamlit as st
 
+# Funciones propias: registro del SQL ejecutado (db.py) y estilo visual (estilos.py)
 from db import empezar_registro_sql, sql_registradas
 from estilos import aplicar_estilo
 
+# Título de la pestaña del navegador, ícono y página a todo lo ancho
 st.set_page_config(page_title="Cinepailas", page_icon="🎬", layout="wide")
+# Se inserta el CSS de cine (colores, letras) en la página
 aplicar_estilo()
 
 # Cada página es un archivo de la carpeta pages/
@@ -30,8 +34,10 @@ st.sidebar.markdown(
     unsafe_allow_html=True,
 )
 
+# st.navigation arma el menú con la lista de páginas y devuelve la página elegida
 navegacion = st.navigation(paginas)
 empezar_registro_sql()   # lista vacía: aquí se van anotando los SQL que ejecute la página
+# Ejecuta (dibuja) la página que el usuario eligió en el menú
 navegacion.run()
 
 # Al final de cada página: el SQL exacto que se ejecutó para dibujarla (para la sustentación).

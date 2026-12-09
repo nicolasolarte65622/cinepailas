@@ -10,11 +10,15 @@
 #
 # Los parámetros son los de la Entrega 1 (sección 7.2).
 # =====================================================
+# lru_cache: guarda el resultado de una función para no repetir el trabajo
+# nltk: librería de lenguaje natural; aquí se usa para separar oraciones
+# SentenceTransformersTokenTextSplitter: corta texto por tokens (de LangChain)
 from functools import lru_cache
 
 import nltk
 from langchain_text_splitters import SentenceTransformersTokenTextSplitter
 
+# El nombre y el modelo de embeddings de texto (para contar tokens igual que el modelo)
 from modelos import NOMBRE_MODELO_TEXTO, modelo_texto
 
 # ---------- Parámetros del experimento ----------
@@ -24,11 +28,13 @@ ORACIONES_POR_CHUNK = 3
 OVERLAP_ORACIONES = 1
 UMBRAL_SEMANTICO = 0.80
 
+# Nombres de las 3 estrategias (se guardan así en la columna estrategia_chunking)
 ESTRATEGIAS = ["fixed-size", "sentence-aware", "semantic"]
 
 
 def separar_oraciones(texto):
     """Parte un texto en oraciones con NLTK, usando las reglas del español."""
+    # Recibe: un texto. Devuelve: lista de oraciones.
     return nltk.sent_tokenize(texto, language="spanish")
 
 
@@ -36,6 +42,7 @@ def contar_tokens(texto):
     """Cuenta cuántos tokens ve el modelo en un texto (con su propio tokenizador).
     Solo cuenta: si una oración pasa de 128 tokens, el tokenizador muestra un aviso
     ("longer than the specified maximum"), pero no es un error."""
+    # Recibe: un texto. Devuelve: un número entero (cantidad de tokens).
     return len(modelo_texto().tokenizer.tokenize(texto))
 
 
@@ -55,6 +62,7 @@ def chunks_fixed_size(texto):
     """Corta el texto cada 128 tokens, repitiendo 16 tokens entre un chunk y el siguiente.
     No mira dónde terminan las oraciones: puede cortar una idea (o una palabra) por la mitad.
     Esa es justamente su debilidad frente a las otras dos estrategias."""
+    # Recibe: un texto. Devuelve: lista de chunks de máximo 128 tokens.
     return _splitter_fijo().split_text(texto)
 
 
@@ -62,10 +70,12 @@ def chunks_fixed_size(texto):
 def chunks_sentence_aware(texto):
     """Agrupa de a 3 oraciones. El siguiente chunk empieza con la última oración
     del anterior (overlap de 1), así no se pierde el hilo entre chunks."""
+    # Recibe: un texto. Devuelve: lista de chunks (cada uno con hasta 3 oraciones).
     oraciones = separar_oraciones(texto)
     paso = ORACIONES_POR_CHUNK - OVERLAP_ORACIONES   # avanzamos de 2 en 2
     chunks = []
     for inicio in range(0, len(oraciones), paso):
+        # Toma 3 oraciones desde "inicio" y las une con espacios
         grupo = oraciones[inicio:inicio + ORACIONES_POR_CHUNK]
         chunks.append(" ".join(grupo))
         if inicio + ORACIONES_POR_CHUNK >= len(oraciones):
@@ -82,6 +92,8 @@ def chunks_semantic(texto):
        (coseno >= 0.80) y el chunk no pasa de 128 tokens, se agrega al chunk;
        si no, se cierra el chunk y se empieza uno nuevo (cambio de tema).
     """
+    # Recibe: un texto. Devuelve: lista de chunks agrupados por tema.
+    # Si hay 0 o 1 oración no hay nada que agrupar
     oraciones = separar_oraciones(texto)
     if len(oraciones) <= 1:
         return oraciones
@@ -90,6 +102,7 @@ def chunks_semantic(texto):
     # así el producto punto entre dos vectores ES la similitud coseno
     vectores = modelo_texto().encode(oraciones, normalize_embeddings=True)
 
+    # "actual" es el chunk que se está armando; empieza con la primera oración
     chunks = []
     actual = [oraciones[0]]
     tokens_actual = contar_tokens(oraciones[0])
@@ -98,19 +111,24 @@ def chunks_semantic(texto):
         tokens_oracion = contar_tokens(oraciones[i])
         mismo_tema = similitud >= UMBRAL_SEMANTICO
         cabe = tokens_actual + tokens_oracion <= TOKENS_POR_CHUNK
+        # Si sigue el mismo tema y cabe, la oración se suma al chunk actual...
         if mismo_tema and cabe:
             actual.append(oraciones[i])
             tokens_actual += tokens_oracion
+        # ...si no, se cierra el chunk y la oración empieza uno nuevo
         else:
             chunks.append(" ".join(actual))
             actual = [oraciones[i]]
             tokens_actual = tokens_oracion
+    # Se agrega el último chunk que quedó abierto
     chunks.append(" ".join(actual))
     return chunks
 
 
 def hacer_chunks(texto, estrategia):
     """Punto de entrada: corta el texto con la estrategia pedida."""
+    # Recibe: el texto y el nombre de la estrategia. Devuelve: la lista de chunks.
+    # Se usa en generar_embeddings.py y al guardar una reseña nueva (rag.guardar_resena).
     if estrategia == "fixed-size":
         return chunks_fixed_size(texto)
     if estrategia == "sentence-aware":

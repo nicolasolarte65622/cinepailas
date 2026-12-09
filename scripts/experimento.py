@@ -22,6 +22,8 @@
 #   docker compose exec app python scripts/experimento.py --solo-consultas
 #   docker compose exec app python scripts/experimento.py --solo-evaluar
 # =====================================================
+# asyncio: RAGAS trabaja con funciones asíncronas (async); math: detectar NaN
+# json/os/sys/time/Path: archivos, variables de entorno, argumentos y tiempos
 import asyncio
 import json
 import math
@@ -30,6 +32,7 @@ import sys
 import time
 from pathlib import Path
 
+# Agrega la carpeta del proyecto a la ruta para importar db, rag, chunking y modelos
 sys.path.append(str(Path(__file__).resolve().parent.parent))
 import db  # noqa: E402
 import rag  # noqa: E402
@@ -59,6 +62,7 @@ JUECES = os.getenv("EVAL_MODELS", "openai/gpt-oss-20b,openai/gpt-oss-120b").spli
 ARCHIVO_JUECES = RAIZ / "data" / "experimento_jueces.json"   # qué juez calificó cada consulta
 
 
+# Excepción propia para detener el script de forma ordenada cuando se acaba el cupo
 class CupoAgotado(Exception):
     """Se acabó el cupo diario de Groq: hay que seguir mañana."""
 
@@ -71,7 +75,10 @@ def cargar_preguntas(cursor):
 
     Devuelve la lista de preguntas con su id_pregunta y sus filtros completos.
     """
+    # Recibe: el cursor. Devuelve: la lista de preguntas (con id_pregunta).
+    # Se lee el archivo JSON con las 30 preguntas
     preguntas = json.loads(ARCHIVO_PREGUNTAS.read_text(encoding="utf-8"))
+    # SQL: todos los títulos y todos los géneros (para revisar que los filtros existan)
     cursor.execute("SELECT p.titulo FROM pelicula AS p;")
     titulos = {fila[0] for fila in cursor.fetchall()}
     cursor.execute("SELECT g.nombre FROM genero AS g;")
@@ -97,6 +104,7 @@ def cargar_preguntas(cursor):
             "estadistica": None, "cantidad": None,
         }
         # Se guarda la pregunta una sola vez (si ya existe con el mismo texto, se reutiliza)
+        # SQL: ¿ya existe esa pregunta del experimento (con ground_truth)?
         cursor.execute("""
             SELECT pr.id_pregunta FROM pregunta AS pr
             WHERE pr.texto = %s AND pr.ground_truth IS NOT NULL;
@@ -104,12 +112,15 @@ def cargar_preguntas(cursor):
         fila = cursor.fetchone()
         if fila:
             p["id_pregunta"] = fila[0]
+            # SQL: si existe, UPDATE de su ground_truth (por si se corrigió en el JSON)
             cursor.execute("UPDATE pregunta SET ground_truth = %s WHERE id_pregunta = %s;",
                            (p["ground_truth"], fila[0]))
         else:
+            # SQL: si no existe, INSERT de la pregunta con su ground_truth; RETURNING da el id
             cursor.execute("INSERT INTO pregunta (texto, ground_truth) VALUES (%s, %s) RETURNING id_pregunta;",
                            (p["texto"], p["ground_truth"]))
             p["id_pregunta"] = cursor.fetchone()[0]
+    # commit: confirma los INSERT/UPDATE en la base
     cursor.connection.commit()
     print(f"✅ {len(preguntas)} preguntas con ground_truth en la tabla pregunta")
     return preguntas
@@ -119,6 +130,7 @@ def cargar_preguntas(cursor):
 # 2) Las 90 consultas
 # =====================================================
 def leer_tiempos():
+    # Lee data/experimento_tiempos.json; si no existe o está dañado, devuelve {}
     try:
         return json.loads(ARCHIVO_TIEMPOS.read_text(encoding="utf-8"))
     except (FileNotFoundError, ValueError):
@@ -127,11 +139,13 @@ def leer_tiempos():
 
 def correr_consultas(cursor, preguntas):
     """Cada pregunta con las 3 estrategias. Si la consulta ya existe, se salta."""
+    # Recibe: el cursor y las preguntas. Corre las 90 consultas (30 × 3 estrategias).
     tiempos = leer_tiempos()
     total = len(preguntas) * len(ESTRATEGIAS)
     hechas = 0
     for numero, p in enumerate(preguntas, start=1):
         for estrategia in ESTRATEGIAS:
+            # SQL: ¿ya existe una consulta 'rag' de esa pregunta con esa estrategia? Si sí, se salta
             cursor.execute("""
                 SELECT c.id_consulta FROM consulta AS c
                 WHERE c.id_pregunta = %s AND c.estrategia_chunking = %s AND c.tipo_consulta = 'rag';
@@ -148,6 +162,7 @@ def correr_consultas(cursor, preguntas):
                 if "CUPO DIARIO" in str(error):
                     raise CupoAgotado(str(error)) from error
                 raise
+            # Se guarda el tiempo de respuesta en un archivo (luego va a evaluacion.tiempo_respuesta_ms)
             tiempos[str(r["id_consulta"])] = r["tiempo_ms"]
             ARCHIVO_TIEMPOS.write_text(json.dumps(tiempos), encoding="utf-8")
             hechas += 1
@@ -161,6 +176,8 @@ def correr_consultas(cursor, preguntas):
 # =====================================================
 def preparar_ragas(modelo_juez):
     """Crea el LLM juez y las 3 métricas de RAGAS."""
+    # Recibe: el nombre del modelo juez. Devuelve: un diccionario con las 3 métricas listas.
+    # Los imports van aquí adentro para que RAGAS solo se cargue cuando se evalúa
     from openai import AsyncOpenAI
     from ragas.cache import DiskCacheBackend
     from ragas.embeddings import HuggingFaceEmbeddings
@@ -193,6 +210,8 @@ def preparar_ragas(modelo_juez):
 
 async def evaluar_una(metricas, pregunta, respuesta, contextos, ground_truth):
     """Calcula las 3 métricas de una consulta. Devuelve un diccionario con los valores."""
+    # Recibe: las métricas, la pregunta, la respuesta, los chunks y el ground_truth.
+    # "await" espera a que el juez responda cada métrica
     f = await metricas["faithfulness"].ascore(user_input=pregunta, response=respuesta, retrieved_contexts=contextos)
     a = await metricas["answer_relevancy"].ascore(user_input=pregunta, response=respuesta)
     c = await metricas["context_recall"].ascore(user_input=pregunta, retrieved_contexts=contextos,
@@ -203,12 +222,14 @@ async def evaluar_una(metricas, pregunta, respuesta, contextos, ground_truth):
 def valor_valido(valor):
     """RAGAS devuelve NaN cuando no puede calcular (por ejemplo, si la respuesta no tiene
     afirmaciones). La tabla evaluacion exige un número entre 0 y 1, así que NaN cuenta como 0."""
+    # Recibe: el valor de RAGAS. Devuelve: un número entre 0 y 1 con 3 decimales.
     if valor is None or (isinstance(valor, float) and math.isnan(valor)):
         return 0.0
     return round(min(max(float(valor), 0.0), 1.0), 3)
 
 
 def leer_jueces():
+    # Lee data/experimento_jueces.json (qué juez calificó cada consulta)
     try:
         return json.loads(ARCHIVO_JUECES.read_text(encoding="utf-8"))
     except (FileNotFoundError, ValueError):
@@ -217,6 +238,9 @@ def leer_jueces():
 
 def evaluar(cursor):
     """Evalúa, pregunta por pregunta, las consultas que todavía no están en evaluacion."""
+    # Recibe: el cursor. Guarda las métricas en la tabla evaluacion.
+    # SQL: consultas 'rag' de preguntas del experimento que AÚN no tienen evaluación.
+    # NOT EXISTS (subconsulta en evaluacion) = "todavía no evaluada".
     cursor.execute("""
         SELECT c.id_pregunta, c.id_consulta, c.estrategia_chunking, pr.texto, pr.ground_truth, c.respuesta
         FROM consulta AS c
@@ -225,6 +249,7 @@ def evaluar(cursor):
           AND NOT EXISTS (SELECT 1 FROM evaluacion AS e WHERE e.id_consulta = c.id_consulta)
         ORDER BY c.id_pregunta, c.id_consulta;
     """)
+    # Se agrupan las consultas por pregunta: {id_pregunta: [[id_consulta, estrategia, ...], ...]}
     por_pregunta = {}
     for id_pregunta, *resto in cursor.fetchall():
         por_pregunta.setdefault(id_pregunta, []).append(resto)
@@ -249,6 +274,7 @@ def evaluar(cursor):
                 filas = []
                 for id_consulta, estrategia, pregunta, ground_truth, respuesta in consultas:
                     # Los contextos son los chunks que recuperó ESA consulta, en su orden (tabla resultado)
+                    # SQL: resultado JOIN embeddings_texto = texto de los chunks recuperados, en su posición
                     cursor.execute("""
                         SELECT e.chunk_texto FROM resultado AS r
                         JOIN embeddings_texto AS e ON e.id_embedding = r.id_embedding
@@ -259,6 +285,7 @@ def evaluar(cursor):
                         print(f"   ⚠️  consulta #{id_consulta} sin chunks o sin respuesta, se salta")
                         continue
                     inicio = time.time()
+                    # Se corre la función asíncrona dentro del loop y se espera su resultado
                     valores = loop.run_until_complete(evaluar_una(metricas, pregunta, respuesta, contextos, ground_truth))
                     filas.append((id_consulta, estrategia, valores, time.time() - inicio))
                 break
@@ -278,6 +305,8 @@ def evaluar(cursor):
 
         # Las 3 estrategias de la pregunta se guardan juntas (todas con el mismo juez)
         for id_consulta, estrategia, valores, segundos in filas:
+            # SQL: INSERT de las 3 métricas y el tiempo en evaluacion (relación 1:1 con consulta).
+            # ON CONFLICT (id_consulta) DO NOTHING: si ya existía, no se repite ni da error.
             cursor.execute("""
                 INSERT INTO evaluacion (id_consulta, faithfulness, answer_relevancy, context_recall,
                                         tiempo_respuesta_ms)
@@ -290,6 +319,7 @@ def evaluar(cursor):
             print(f"[{hechas}/{total}] #{id_consulta} {estrategia}: "
                   f"F={valor_valido(valores['faithfulness'])} AR={valor_valido(valores['answer_relevancy'])} "
                   f"CR={valor_valido(valores['context_recall'])} ({segundos:.0f} s)")
+        # commit después de cada pregunta: si el script se corta, lo hecho queda guardado
         cursor.connection.commit()
         ARCHIVO_JUECES.write_text(json.dumps(jueces), encoding="utf-8")
     loop.close()
@@ -301,14 +331,17 @@ def evaluar(cursor):
 # 4) Resultados
 # =====================================================
 def mostrar_resultados(preguntas):
+    # Recibe: las preguntas (para saber su categoría). Imprime los promedios en consola.
     print("\n📊 Promedio por estrategia (consulta de la sección 7.3):")
     print(f"{'estrategia':16} {'consultas':>9} {'faithfulness':>13} {'answer_rel.':>12} {'context_rec.':>13} {'ms':>7}")
+    # SQL (db.metricas_por_estrategia): AVG de las métricas agrupado por estrategia
     for f in db.metricas_por_estrategia():
         print(f"{f['estrategia_chunking']:16} {f['consultas']:>9} {f['faithfulness']:>13} "
               f"{f['answer_relevancy']:>12} {f['context_recall']:>13} {f['tiempo_ms'] or '-':>7}")
 
     # Por tipo de pregunta (para revisar la hipótesis: semantic gana en las críticas)
     categoria_de = {p["texto"]: p["categoria"] for p in preguntas}
+    # SQL: context_recall de cada consulta evaluada (evaluacion -> consulta -> pregunta)
     filas = db.consultar("""
         SELECT pr.texto, c.estrategia_chunking, e.context_recall
         FROM evaluacion AS e
@@ -316,6 +349,7 @@ def mostrar_resultados(preguntas):
         JOIN pregunta AS pr ON pr.id_pregunta = c.id_pregunta
         WHERE pr.ground_truth IS NOT NULL;
     """)
+    # Se agrupan los valores por (categoría, estrategia) para sacar el promedio en Python
     suma = {}
     for fila in filas:
         clave = (categoria_de.get(fila["texto"], "otra"), fila["estrategia_chunking"])
@@ -328,9 +362,11 @@ def mostrar_resultados(preguntas):
 def borrar_juez(cursor, modelo):
     """Borra las evaluaciones que hizo un juez (según data/experimento_jueces.json),
     para que se vuelvan a calificar con otro juez."""
+    # Recibe: el cursor y el nombre del modelo juez.
     jueces = leer_jueces()
     ids = [int(id_consulta) for id_consulta, juez in jueces.items() if juez == modelo]
     if ids:
+        # SQL: DELETE de las evaluaciones cuyo id_consulta está en la lista (= ANY)
         cursor.execute("DELETE FROM evaluacion WHERE id_consulta = ANY(%s);", (ids,))
         cursor.connection.commit()
         for id_consulta in ids:
@@ -340,6 +376,7 @@ def borrar_juez(cursor, modelo):
 
 
 def main():
+    # Una conexión para todo; los argumentos (--solo-evaluar, etc.) deciden qué partes correr
     with db.conectar() as conexion, conexion.cursor() as cursor:
         if "--borrar-juez" in sys.argv:
             borrar_juez(cursor, sys.argv[sys.argv.index("--borrar-juez") + 1])
